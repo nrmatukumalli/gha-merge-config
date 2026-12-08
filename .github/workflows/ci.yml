@@ -7,6 +7,8 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    outputs:
+      config: ${{ steps.merge.outputs.merged-json }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v5
@@ -28,11 +30,23 @@ jobs:
           files: |
             config/base.yaml
             config/override.yaml
-      - name: Validate merged Docker output
+      - name: Consume JSON in a downstream step
         env:
-          MERGED_YAML: ${{ steps.merge.outputs.merged-yaml }}
+          MERGED_JSON: ${{ steps.merge.outputs.merged-json }}
+          SERVICE_PORT: ${{ fromJSON(steps.merge.outputs.merged-json).service.port }}
         shell: bash
         run: |
-          printf '%s' "$MERGED_YAML" > config/actual.yaml
-          printf 'service:\n  host: local\n  port: 8080\n' > config/expected.yaml
-          diff -u config/expected.yaml config/actual.yaml
+          python -c 'import json, os; assert json.loads(os.environ["MERGED_JSON"]) == {"service": {"host": "local", "port": 8080}}'
+          test "$SERVICE_PORT" = "8080"
+  consume:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consume JSON in a downstream job
+        env:
+          SERVICE_HOST: ${{ fromJSON(needs.test.outputs.config).service.host }}
+          SERVICE_PORT: ${{ fromJSON(needs.test.outputs.config).service.port }}
+        shell: bash
+        run: |
+          test "$SERVICE_HOST" = "local"
+          test "$SERVICE_PORT" = "8080"

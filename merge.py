@@ -1,3 +1,4 @@
+import json
 import os
 import secrets
 import sys
@@ -72,17 +73,19 @@ def merge_files(input_files: str, workspace: Path) -> str:
         except (OSError, UnicodeError, yaml.YAMLError, ValueError, RecursionError) as error:
             raise ValueError(f'Unable to load YAML file "{file}": {error}') from error
         merged = deep_merge(merged, value)
-    return yaml.safe_dump(merged, sort_keys=False, allow_unicode=True)
+    try:
+        return json.dumps(merged, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"Unable to serialize merged configuration as JSON: {error}") from error
 
 
 def write_output(path: Path, merged: str) -> None:
     delimiter = f"merge_yaml_{secrets.token_hex(16)}"
     while delimiter in merged:
         delimiter = f"merge_yaml_{secrets.token_hex(16)}"
-    # GitHub supplies an existing file; do not silently create a misspelled path.
     descriptor = os.open(path, os.O_WRONLY | os.O_APPEND)
     with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as output:
-        output.write(f"merged-yaml<<{delimiter}\n{merged}\n{delimiter}\n")
+        output.write(f"merged-json<<{delimiter}\n{merged}\n{delimiter}\n")
 
 
 def main() -> int:

@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -93,7 +94,7 @@ copy: *defaults
             final = workspace / "override.yaml"
             final.write_text("service: {port: 9000}")
             result = merge_files(f"base.yaml\r\n\n env config.yml \r\n{final}", workspace)
-            self.assertEqual(parse_yaml(result), {"service": {"host": "local", "port": 9000}})
+            self.assertEqual(json.loads(result), {"service": {"host": "local", "port": 9000}})
             (workspace / "bad.yaml").write_text("key: [")
             for files, diagnostic in [
                 (" \n ", "at least one"),
@@ -105,16 +106,44 @@ copy: *defaults
                         merge_files(files, workspace)
                     self.assertIn(diagnostic, str(raised.exception))
 
+    def test_json_types_and_non_json_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            source = workspace / "config.yaml"
+            source.write_text(
+                'enabled: false\nreplicas: 0\nnullable: null\n'
+                'note: "first\\nsecond"\nports: [80, 443]\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(json.loads(merge_files("config.yaml", workspace)), {
+                "enabled": False, "replicas": 0, "nullable": None,
+                "note": "first\nsecond", "ports": [80, 443],
+            })
+            for content, expected in [("[1, 2]", [1, 2]), ("false", False), ("", None)]:
+                with self.subTest(content=content):
+                    source.write_text(content, encoding="utf-8")
+                    self.assertEqual(json.loads(merge_files("config.yaml", workspace)), expected)
+            for content in [
+                "value: .nan", "value: .inf", "value: -.inf",
+                "value: 2026-12-07", "value: !!set {a: null}",
+            ]:
+                with self.subTest(content=content):
+                    source.write_text(content, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, "serialize merged configuration as JSON"):
+                        merge_files("config.yaml", workspace)
+
     def test_executable_github_output_and_failure_exit_codes(self):
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
             (workspace / "base.yaml").write_text("service: {host: local, port: 80}")
             (workspace / "override.yaml").write_text("service: {port: 8080}")
+            (workspace / "non-json.yaml").write_text("value: .nan")
             output = workspace / "output"
             script = Path(__file__).with_name("merge_yaml.py")
             for files, output_path, diagnostic in [
                 ("base.yaml\noverride.yaml", str(output), None),
                 ("missing.yaml", str(output), "missing.yaml"),
+                ("non-json.yaml", str(output), "serialize merged configuration as JSON"),
                 ("", str(output), "at least one"),
                 ("base.yaml", "", "GITHUB_OUTPUT is required"),
                 ("base.yaml", str(workspace / "missing-output"), "missing-output"),
@@ -140,14 +169,22 @@ copy: *defaults
                     self.assertEqual(result.stdout, "")
                     lines = content.splitlines()
                     self.assertEqual(lines[0], "existing-output=value")
-                    self.assertTrue(lines[1].startswith("merged-yaml<<"))
+                    self.assertTrue(lines[1].startswith("merged-json<<"))
                     delimiter = lines[1].split("<<", 1)[1]
                     self.assertEqual(lines[-1], delimiter)
                     self.assertEqual(
-                        parse_yaml("\n".join(lines[2:-1])),
+                        json.loads("\n".join(lines[2:-1])),
                         {"service": {"host": "local", "port": 8080}},
                     )
-
+                    downstream = subprocess.run(
+                        [sys.executable, "-c",
+                         'import json, os; config = json.loads(os.environ["MERGED_JSON"]); '
+                         'assert config["service"]["host"] == "local"; '
+                         'assert config["service"]["port"] == 8080'],
+                        env={**os.environ, "MERGED_JSON": "\n".join(lines[2:-1])},
+                        capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(downstream.returncode, 0, downstream.stderr)
 
 if __name__ == "__main__":
     unittest.main()

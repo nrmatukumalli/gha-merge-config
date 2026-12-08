@@ -1,7 +1,9 @@
 # Deep Merge YAML
 
 A Python-based Docker GitHub Action. Merge YAML files in sequence and retrieve
-the resulting YAML from the `merged-yaml` step output.
+the resulting JSON from the `merged-json` step output. GitHub Actions outputs
+are strings; use `fromJSON` to access the merged object in downstream steps or jobs.
+This replaces the previous `merged-yaml` output; update consumers accordingly.
 
 ## Usage
 
@@ -11,6 +13,8 @@ After publishing this repository and creating a `v1` tag:
 jobs:
   configure:
     runs-on: ubuntu-latest
+    outputs:
+      config: ${{ steps.config.outputs.merged-json }}
     steps:
       - uses: actions/checkout@v4
       - name: Merge configuration
@@ -21,16 +25,29 @@ jobs:
             config/base.yaml
             config/production.yaml
             config/overrides.yaml
-      - name: Save merged YAML
+      - name: Consume merged JSON in a step
         shell: bash
         env:
-          MERGED_YAML: ${{ steps.config.outputs.merged-yaml }}
-        run: printf '%s' "$MERGED_YAML" > merged.yaml
+          MERGED_JSON: ${{ steps.config.outputs.merged-json }}
+          SERVICE_PORT: ${{ fromJSON(steps.config.outputs.merged-json).service.port }}
+        run: |
+          printf '%s' "$MERGED_JSON" > merged.json
+          printf 'Service port: %s\n' "$SERVICE_PORT"
+  deploy:
+    needs: configure
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consume merged JSON in another job
+        shell: bash
+        env:
+          SERVICE_HOST: ${{ fromJSON(needs.configure.outputs.config).service.host }}
+        run: printf 'Service host: %s\n' "$SERVICE_HOST"
 ```
 
 Use `uses: ./` from a checkout of this repository. Pin actions to full commit
 SHAs for production. Pass the output through an environment variable rather
-than interpolating YAML directly into a shell command.
+
+than interpolating JSON directly into a shell command.
 
 Docker actions require a Linux runner with Docker available. Consumers do not
 need Python or PyYAML installed on the host.
@@ -40,7 +57,8 @@ need Python or PyYAML installed on the host.
 | Name          | Direction      | Description                                                                                                                                                |
 | ------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `files`       | Required input | Ordered file paths, one per line. Relative paths resolve against `GITHUB_WORKSPACE`; absolute paths also work. Blank lines are ignored. No glob expansion. |
-| `merged-yaml` | Output         | Serialized merged YAML document with a trailing newline.                                                                                                   |
+| `merged-json` | Output         | Compact JSON string representing the merged configuration. Use `fromJSON` to deserialize it.                                                               |
+|               |
 
 ## Merge rules
 
@@ -58,6 +76,9 @@ need Python or PyYAML installed on the host.
   files fail with a nonzero exit and no merged output.
 - Ordinary aliases and YAML `<<` merge keys are supported. Comments, formatting,
   and original anchor names are not preserved.
+- Values not representable in JSON (such as unquoted YAML dates, sets, binary
+  values, NaN, and infinity) fail explicitly instead of being silently converted.
+  Quote dates to preserve them as strings.
 - Output is a GitHub Actions step output, not a file artifact. GitHub output
   size limits and secret-output filtering apply. Do not log sensitive config.
 
@@ -82,15 +103,15 @@ service:
 
 Result:
 
-```yaml
-service:
-  host: localhost
-  port: 8080
-  labels:
-    app: demo
-    env: prod
-  ports:
-    - 8080
+```json
+{
+  "service": {
+    "host": "localhost",
+    "port": 8080,
+    "labels": { "app": "demo", "env": "prod" },
+    "ports": [8080]
+  }
+}
 ```
 
 ## Development
@@ -116,6 +137,7 @@ docker run --rm \
   gha-merge-config
 ```
 
-The output file receives GitHub's multiline output format, not plain YAML.
-CI runs the Python tests and exercises the Docker action, verifying its exact
-merged output.
+The output file receives GitHub's multiline output format, not a plain JSON file.
+Python tests verify JSON types, serialization failures, and downstream process
+consumption. CI exercises the Docker action and verifies `fromJSON` consumption
+in both a downstream step and a separate job.
