@@ -1,0 +1,16 @@
+name: Deep Merge YAML
+description: Deep merge an ordered sequence of YAML files using Python and Docker.
+author: nrmatukumalli
+branding:
+  icon: layers
+  color: blue
+inputs:
+  files:
+    description: Ordered YAML file paths, one per line; relative to the workspace or absolute.
+    required: true
+outputs:
+  merged-yaml:
+    description: The serialized merged YAML document.
+runs:
+  using: docker
+  image: Dockerfile

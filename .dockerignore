@@ -1,0 +1,7 @@
+.git
+.github
+.venv
+__pycache__
+test_*.py
+README.md
+github-output.txt

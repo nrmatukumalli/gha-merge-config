@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: python -m unittest -v
+      - name: Prepare merge fixtures
+        shell: bash
+        run: |
+          mkdir -p config
+          printf 'service: {host: local, port: 80}\n' > config/base.yaml
+          printf 'service: {port: 8080}\n' > config/override.yaml
+      - name: Run Docker action
+        id: merge
+        uses: ./
+        with:
+          files: |
+            config/base.yaml
+            config/override.yaml
+      - name: Validate merged Docker output
+        env:
+          MERGED_YAML: ${{ steps.merge.outputs.merged-yaml }}
+        shell: bash
+        run: |
+          printf '%s' "$MERGED_YAML" > config/actual.yaml
+          printf 'service:\n  host: local\n  port: 8080\n' > config/expected.yaml
+          diff -u config/expected.yaml config/actual.yaml
