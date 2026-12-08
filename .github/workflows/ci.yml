@@ -33,7 +33,7 @@ jobs:
       - name: Consume JSON in a downstream step
         env:
           MERGED_JSON: ${{ steps.merge.outputs.merged-json }}
-          SERVICE_PORT: ${{ fromJSON(steps.merge.outputs.merged-json).service.port }}
+          SERVICE_PORT: ${{ fromJSON(steps.merge.outputs.merged-json || 'null').service.port }}
         shell: bash
         run: |
           python -c 'import json, os; assert json.loads(os.environ["MERGED_JSON"]) == {"service": {"host": "local", "port": 8080}}'
@@ -44,8 +44,8 @@ jobs:
     steps:
       - name: Consume JSON in a downstream job
         env:
-          SERVICE_HOST: ${{ fromJSON(needs.test.outputs.config).service.host }}
-          SERVICE_PORT: ${{ fromJSON(needs.test.outputs.config).service.port }}
+          SERVICE_HOST: ${{ fromJSON(needs.test.outputs.config || 'null').service.host }}
+          SERVICE_PORT: ${{ fromJSON(needs.test.outputs.config || 'null').service.port }}
         shell: bash
         run: |
           test "$SERVICE_HOST" = "local"

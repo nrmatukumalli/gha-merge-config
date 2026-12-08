@@ -8,7 +8,8 @@ from pathlib import Path
 
 import yaml
 
-from merge_yaml import deep_merge, merge_files, parse_yaml
+from merge import deep_merge, merge_files, parse_yaml
+
 
 
 class MergeTests(unittest.TestCase):
@@ -139,7 +140,7 @@ copy: *defaults
             (workspace / "override.yaml").write_text("service: {port: 8080}")
             (workspace / "non-json.yaml").write_text("value: .nan")
             output = workspace / "output"
-            script = Path(__file__).with_name("merge_yaml.py")
+            script = Path(__file__).with_name("merge.py")
             for files, output_path, diagnostic in [
                 ("base.yaml\noverride.yaml", str(output), None),
                 ("missing.yaml", str(output), "missing.yaml"),
